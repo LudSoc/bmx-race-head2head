@@ -1388,29 +1388,22 @@ function clubDisplayName(raw) {
   return full ? `${full} (${code})` : code;
 }
 
-const INDEX_SOURCES = [
-  'https://pub-7af06f138c97425f8062b881846803cb.r2.dev/pilots-index.json',
-  'https://github.com/LudSoc/bmx-race-stats/releases/latest/download/pilots-index.json',
-  'https://raw.githubusercontent.com/LudSoc/bmx-race-stats/main/pilots-index.json',
-];
+const IS_LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+// En local : priorité aux fichiers locaux (index migrés et à jour), sinon R2.
+const idx = f => (IS_LOCAL ? [`./${f}.json`] : []).concat([
+  `https://pub-7af06f138c97425f8062b881846803cb.r2.dev/${f}.json`,
+  `https://github.com/LudSoc/bmx-race-stats/releases/latest/download/${f}.json`,
+  `https://raw.githubusercontent.com/LudSoc/bmx-race-stats/main/${f}.json`,
+]);
+const INDEX_SOURCES = idx('pilots-index');
 // Index UEC (JSTiming — Coupe/Championnats d'Europe) : mêmes sources, optionnel.
-const UEC_INDEX_SOURCES = [
-  'https://pub-7af06f138c97425f8062b881846803cb.r2.dev/uec-index.json',
-  'https://github.com/LudSoc/bmx-race-stats/releases/latest/download/uec-index.json',
-  'https://raw.githubusercontent.com/LudSoc/bmx-race-stats/main/uec-index.json',
-];
+const UEC_INDEX_SOURCES = idx('uec-index');
 // Index Coupe du monde UCI : mêmes sources, optionnel.
-const WC_INDEX_SOURCES = [
-  'https://pub-7af06f138c97425f8062b881846803cb.r2.dev/uci-worldcup-index.json',
-  'https://github.com/LudSoc/bmx-race-stats/releases/latest/download/uci-worldcup-index.json',
-  'https://raw.githubusercontent.com/LudSoc/bmx-race-stats/main/uci-worldcup-index.json',
-];
+const WC_INDEX_SOURCES = idx('uci-worldcup-index');
+// Index Lona Racing (courses de clubs, lona-racing.fr) : mêmes sources, optionnel.
+const LONA_INDEX_SOURCES = idx('lona-index');
 // Index UCI (Mondiaux BMX Racing) : mêmes sources, optionnel.
-const UCI_INDEX_SOURCES = [
-  'https://pub-7af06f138c97425f8062b881846803cb.r2.dev/uci-index.json',
-  'https://github.com/LudSoc/bmx-race-stats/releases/latest/download/uci-index.json',
-  'https://raw.githubusercontent.com/LudSoc/bmx-race-stats/main/uci-index.json',
-];
+const UCI_INDEX_SOURCES = idx('uci-index');
 const STATS_BASE = window.location.protocol === 'file:'
   ? '../sqorz_stats/index.html'
   : 'https://ludsoc.github.io/bmx-race-stats/';
@@ -1425,7 +1418,7 @@ function findPilotByNormKey(key) {
       for (const c of (cls.competitors || [])) {
         const k = norm((c.firstName || '') + ' ' + (c.lastName || '')).trim();
         if (k === key && !seen.has(k)) {
-          seen.set(k, { firstName: c.firstName || '', lastName: c.lastName || '', groupName: c.groupName || '', age: c.age ?? null, normKey: k });
+          seen.set(k, { firstName: c.firstName || '', lastName: c.lastName || '', groupName: c.groupName || '', by: c.by ?? null, normKey: k });
         }
       }
     }
@@ -1501,6 +1494,7 @@ let pilotsIndex = null; // l'index FR expansé
 let uecIndex = null;    // l'index UEC expansé (optionnel — l'app fonctionne sans)
 let uciIndex = null;    // l'index UCI Mondiaux expansé (idem)
 let wcIndex = null;     // l'index Coupe du monde UCI expansé (idem)
+let lonaIndex = null;   // l'index Lona Racing expansé (idem)
 let pilotA = null;      // { firstName, lastName, groupName, normKey }
 let pilotB = null;      // idem
 
@@ -1511,6 +1505,7 @@ function allEvents() {
   if (uecIndex) out.push(...(uecIndex.events || []));
   if (uciIndex) out.push(...(uciIndex.events || []));
   if (wcIndex) out.push(...(wcIndex.events || []));
+  if (lonaIndex) out.push(...(lonaIndex.events || []));
   return out;
 }
 
@@ -1546,6 +1541,8 @@ const INDEX_META_URL = 'https://ludsoc.github.io/bmx-race-stats/pilots-index.met
 // Index UEC : même cache (clé dédiée), piloté par son propre meta.json.
 const UEC_INDEX_CACHE_KEY = 'https://bmx-race.local/cache/uec-index.json';
 const WC_INDEX_CACHE_KEY = 'https://bmx-race.local/cache/uci-worldcup-index.json';
+const LONA_INDEX_CACHE_KEY = 'https://bmx-race.local/cache/lona-index.json';
+const LONA_INDEX_META_URL = 'https://ludsoc.github.io/bmx-race-stats/lona-index.meta.json';
 const UCI_INDEX_CACHE_KEY = 'https://bmx-race.local/cache/uci-index.json';
 const UEC_INDEX_META_URL = 'https://ludsoc.github.io/bmx-race-stats/uec-index.meta.json';
 const WC_INDEX_META_URL = 'https://ludsoc.github.io/bmx-race-stats/uci-worldcup-index.meta.json';
@@ -1576,6 +1573,14 @@ function uciCfg() {
     onStatus: indexStatus, onProgress: setProgress,
   };
 }
+function lonaCfg() {
+  return {
+    metaUrl: LONA_INDEX_META_URL, cacheKey: LONA_INDEX_CACHE_KEY, sources: LONA_INDEX_SOURCES,
+      tag: '[h2h:lona]', label: 'Index Lona Racing', estimatedSize: 1_000_000,
+      expandOpts: { details: 'chrono', series: false },
+    onStatus: indexStatus, onProgress: setProgress,
+  };
+}
 function wcCfg() {
   return {
     metaUrl: WC_INDEX_META_URL, cacheKey: WC_INDEX_CACHE_KEY, sources: WC_INDEX_SOURCES,
@@ -1592,6 +1597,7 @@ function showDataDates() {
     { tag: 'UEC', iso: uecIndex && uecIndex.generated },
     { tag: 'UCI', iso: uciIndex && uciIndex.generated },
     { tag: 'WC', iso: wcIndex && wcIndex.generated },
+    { tag: 'LONA', iso: lonaIndex && lonaIndex.generated },
   ]);
 }
 
@@ -1612,6 +1618,8 @@ async function loadIndex() {
     loadUciInBackground();
     // Coupe du monde UCI : idem.
     loadWcInBackground();
+    // Lona Racing : idem.
+    loadLonaInBackground();
   } catch (e) {
     setProgress(0, 0);
     statusEl.className = 'status error';
@@ -1647,6 +1655,16 @@ async function loadUciInBackground() {
   }
   showDataDates();
 }
+async function loadLonaInBackground() {
+  try {
+    lonaIndex = await loadIndexCached({ ...lonaCfg(), quiet: true });
+  } catch (e) {
+    console.warn('[h2h] lona-index.json indisponible :', e && e.message);
+    lonaIndex = null;
+    return;
+  }
+  showDataDates();
+}
 async function loadWcInBackground() {
   try {
     wcIndex = await loadIndexCached({ ...wcCfg(), quiet: true });
@@ -1672,7 +1690,7 @@ function searchPilots(query, excludeNormKey = null) {
         if (excludeNormKey && key === excludeNormKey) continue;
         if (!tokens.every(t => key.includes(t))) continue;
         if (!map.has(key)) {
-          map.set(key, { firstName: c.firstName || '', lastName: c.lastName || '', groupName: c.groupName || '', age: c.age ?? null, normKey: key, eventCount: 0 });
+          map.set(key, { firstName: c.firstName || '', lastName: c.lastName || '', groupName: c.groupName || '', by: c.by ?? null, normKey: key, eventCount: 0 });
         }
         map.get(key).eventCount++;
       }
@@ -1692,7 +1710,7 @@ function setupAutocomplete(input, dropdown, onSelect, getExcludeKey) {
     if (!items.length) { dropdown.classList.remove('open'); dropdown.innerHTML = ''; return; }
     dropdown.innerHTML = items.map((p, i) =>
       `<div class="ac-item" data-idx="${i}" tabindex="-1">
-        <span class="ac-name">${escape(p.firstName + ' ' + p.lastName)}${p.age != null ? `<span style="font-size:11px;font-weight:400;color:var(--muted);margin-left:6px">${p.age} ans</span>` : ''}</span>
+        <span class="ac-name">${escape(p.firstName + ' ' + p.lastName)}${p.by != null ? `<span style="font-size:11px;font-weight:400;color:var(--muted);margin-left:6px">Né(e) en ${p.by}</span>` : ''}</span>
         ${p.groupName ? `<span class="ac-meta">${escape(clubDisplayName(p.groupName))}</span>` : ''}
       </div>`
     ).join('');
@@ -1748,7 +1766,7 @@ function setupAutocomplete(input, dropdown, onSelect, getExcludeKey) {
 // ── 3.3 Badge pilote sélectionné ─────────────────
 function renderBadge(pilot) {
   const fullName = escape(pilot.firstName + ' ' + pilot.lastName);
-  const meta = [clubDisplayName(pilot.groupName), pilot.age != null ? `${pilot.age} ans` : null].filter(Boolean).map(escape).join(' · ');
+  const meta = [clubDisplayName(pilot.groupName), pilot.by != null ? `Né(e) en ${pilot.by}` : null].filter(Boolean).map(escape).join(' · ');
   return `<div class="pilot-selected-badge">
     <div class="psb-name">${fullName}</div>
     ${meta ? `<span class="psb-meta">${meta}</span>` : ''}
@@ -1855,7 +1873,7 @@ function computeTopOpponents(pilot, maxN = 10) {
             lastName: c.lastName || '',
             normKey: oppKey,
             groupName: c.groupName || '',
-            age: c.age ?? null,
+            by: c.by ?? null,
             eventKeys: new Set(),
             winsA: 0, winsB: 0,
           });
@@ -1886,7 +1904,7 @@ function renderSuggestions(opponents) {
   }
   suggestionsList.innerHTML = opponents.map(opp => {
     const name = escape(opp.firstName + ' ' + opp.lastName);
-    const meta = [clubDisplayName(opp.groupName), opp.age != null ? `${opp.age} ans` : null].filter(Boolean).map(escape).join(' · ');
+    const meta = [clubDisplayName(opp.groupName), opp.by != null ? `Né(e) en ${opp.by}` : null].filter(Boolean).map(escape).join(' · ');
     const score = `${opp.winsA} – ${opp.winsB}`;
     return `<div class="suggestion-item" role="button" tabindex="0" data-norm-key="${escape(opp.normKey)}">
       <div style="flex:1;min-width:0">
@@ -2094,8 +2112,8 @@ function renderH2HHeader(stats, viewScore) {
   const bLeads = winsB > winsA;
   const nameA = escape(pilotA.firstName + ' ' + pilotA.lastName);
   const nameB = escape(pilotB.firstName + ' ' + pilotB.lastName);
-  const metaA = [clubDisplayName(pilotA.groupName), pilotA.age != null ? `${pilotA.age} ans` : null].filter(Boolean).map(escape).join(' · ');
-  const metaB = [clubDisplayName(pilotB.groupName), pilotB.age != null ? `${pilotB.age} ans` : null].filter(Boolean).map(escape).join(' · ');
+  const metaA = [clubDisplayName(pilotA.groupName), pilotA.by != null ? `Né(e) en ${pilotA.by}` : null].filter(Boolean).map(escape).join(' · ');
+  const metaB = [clubDisplayName(pilotB.groupName), pilotB.by != null ? `Né(e) en ${pilotB.by}` : null].filter(Boolean).map(escape).join(' · ');
   const clubA = metaA ? `<div class="hp-club">${metaA}</div>` : '';
   const clubB = metaB ? `<div class="hp-club">${metaB}</div>` : '';
   const period = stats.firstDate
@@ -2139,7 +2157,8 @@ function renderH2HStatsCards(stats) {
 
 function eventNameCell(c) {
   // Coupe du monde UCI : pas de page Sqorz → lien vers la manche sur uci.org (ou rien).
-  if (c.account?.accountCode === 'uciworldcup') {
+  // Lona Racing : idem (page Engagés sur lona-racing.fr).
+  if (c.account?.accountCode === 'uciworldcup' || c.account?.accountCode === 'lona') {
     return c.event?.url
       ? `<a class="bmx-link" href="${escape(c.event.url)}" target="_blank" rel="noopener">${escape(c.event.eventName || c.event.eventId)}</a>`
       : escape(c.event.eventName || c.event.eventId);
@@ -2596,23 +2615,15 @@ function renderH2H() {
 })();
 </script>
 <footer>
-  <span>Données issues de <a href="https://our.sqorz.com/orgs" target="_blank" rel="noopener noreferrer">Sqorz</a> et <a href="https://www.jstiming.nl" target="_blank" rel="noopener noreferrer">JSTiming</a></span>
+  <span>Données issues de <a href="https://our.sqorz.com/orgs" target="_blank" rel="noopener noreferrer">Sqorz</a> (France, Mondiaux), <a href="https://www.jstiming.nl" target="_blank" rel="noopener noreferrer">JSTiming</a> (Europe UEC) et <a href="https://www.uci.org" target="_blank" rel="noopener noreferrer">UCI</a> (Coupe du monde)</span>
   <span class="footer-sep">·</span>
   <span>© <span id="footerYear"></span></span>
-  <span class="footer-sep">·</span>
-  <button type="button" id="clearCacheBtn" class="btn btn-ghost" style="font-size:12px;padding:4px 10px">Vider le cache</button>
   <span class="footer-sep">·</span>
   <span>Projet communautaire non officiel, non affilié à Sqorz</span>
   <span id="dataDateWrap" hidden><span class="footer-sep">·</span><span>Données du <span id="dataDate"></span></span></span>
 </footer>
 <script>
   document.getElementById('footerYear').textContent = new Date().getFullYear();
-  document.getElementById('clearCacheBtn').addEventListener('click', () => {
-    if (confirm('Vider tout le cache local ? La prochaine recherche rechargera toutes les données.')) {
-      localStorage.clear();
-      location.reload();
-    }
-  });
 </script>
 
 </body>
